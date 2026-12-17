@@ -1,19 +1,30 @@
 const Transaction = require('../models/Transaction');
+const DailySpendingSettings = require('../models/DailySpendingSettings');
+const { computeUnifiedOverview } = require('../services/financeService');
+const { getMonthRangeInTimeZone, getUserLocalDateParts } = require('../utils/dateUtils');
 
 // @desc    Get analytics summary for the logged-in user
 // @route   GET /api/analytics/summary
 // @access  Private
-// Query params: month (1-12), year (YYYY) — defaults to current month
+// Query params: month (1-12), year (YYYY) — defaults to current month in user's timezone
 const getSummary = async (req, res) => {
   try {
-    const now = new Date();
-    const month = req.query.month ? Number(req.query.month) : now.getMonth() + 1;
-    const year = req.query.year ? Number(req.query.year) : now.getFullYear();
-
-    const startOfMonth = new Date(year, month - 1, 1);
-    const endOfMonth = new Date(year, month, 0, 23, 59, 59);
-
     const userId = req.user._id;
+    const settingsDoc = await DailySpendingSettings.findOne({ user: userId }).lean();
+    const tz = settingsDoc?.timezone || 'UTC';
+    const localNow = getUserLocalDateParts(new Date(), tz);
+
+    const month = req.query.month ? Number(req.query.month) : localNow.month;
+    const year = req.query.year ? Number(req.query.year) : localNow.year;
+
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({ message: 'Month must be an integer between 1 and 12' });
+    }
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      return res.status(400).json({ message: 'Year must be a valid integer between 2000 and 2100' });
+    }
+
+    const { start: startOfMonth, end: endOfMonth } = getMonthRangeInTimeZone(year, month, tz);
 
     // ── 1. Monthly totals (income vs expense) ──────────────────────────────
     const monthlyTotals = await Transaction.aggregate([
@@ -65,7 +76,13 @@ const getSummary = async (req, res) => {
     ]);
 
     // ── 3. Monthly trend (last 6 months) ───────────────────────────────────
-    const sixMonthsAgo = new Date(year, month - 7, 1);
+    let trendStartMonth = month - 5;
+    let trendStartYear = year;
+    while (trendStartMonth <= 0) {
+      trendStartMonth += 12;
+      trendStartYear -= 1;
+    }
+    const { start: sixMonthsAgo } = getMonthRangeInTimeZone(trendStartYear, trendStartMonth, tz);
 
     const monthlyTrend = await Transaction.aggregate([
       {
@@ -77,8 +94,8 @@ const getSummary = async (req, res) => {
       {
         $group: {
           _id: {
-            year: { $year: '$date' },
-            month: { $month: '$date' },
+            year: { $year: { date: '$date', timezone: tz } },
+            month: { $month: { date: '$date', timezone: tz } },
             type: '$type',
           },
           total: { $sum: '$amount' },
@@ -112,6 +129,14 @@ const getSummary = async (req, res) => {
       .limit(5)
       .lean();
 
+    // ── 5. Unified financial overview ──────────────────────────────────────
+    const overview = await computeUnifiedOverview({
+      userId,
+      year,
+      month,
+      settingsDoc,
+    });
+
     res.json({
       month,
       year,
@@ -122,6 +147,7 @@ const getSummary = async (req, res) => {
         incomeCount,
         expenseCount,
       },
+      overview,
       categoryBreakdown,
       trend,
       recentTransactions,

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Budget = require('../models/Budget');
 const Transaction = require('../models/Transaction');
 
@@ -80,6 +81,9 @@ const createBudget = async (req, res) => {
 // @access  Private
 const updateBudget = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid budget ID' });
+    }
     const budget = await Budget.findOne({
       _id: req.params.id,
       user: req.user._id,
@@ -116,6 +120,9 @@ const updateBudget = async (req, res) => {
 // @access  Private
 const deleteBudget = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid budget ID' });
+    }
     const budget = await Budget.findOneAndDelete({
       _id: req.params.id,
       user: req.user._id,

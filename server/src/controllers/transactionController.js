@@ -1,35 +1,90 @@
+const mongoose = require('mongoose');
 const Transaction = require('../models/Transaction');
+
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // @desc    Get all transactions for logged-in user
 // @route   GET /api/transactions
 // @access  Private
 const getTransactions = async (req, res) => {
   try {
-    const { type, category, startDate, endDate, limit = 50, page = 1 } = req.query;
+    const {
+      type,
+      category,
+      source,
+      search,
+      startDate,
+      endDate,
+      sortBy = 'date',
+      sortOrder = 'desc',
+      limit = 50,
+      page = 1,
+    } = req.query;
 
     const filter = { user: req.user._id };
 
-    if (type) filter.type = type;
+    if (type) {
+      if (!['income', 'expense'].includes(type)) {
+        return res.status(400).json({ message: 'Type must be income or expense' });
+      }
+      filter.type = type;
+    }
     if (category) filter.category = category;
+    if (source) {
+      if (!['manual', 'subscription'].includes(source)) {
+        return res.status(400).json({ message: 'Source must be manual or subscription' });
+      }
+      filter.source = source;
+    }
+    if (search && typeof search === 'string' && search.trim()) {
+      const regex = new RegExp(escapeRegex(search.trim()), 'i');
+      filter.$or = [{ description: regex }, { category: regex }];
+    }
     if (startDate || endDate) {
       filter.date = {};
       if (startDate) filter.date.$gte = new Date(startDate);
       if (endDate) filter.date.$lte = new Date(endDate);
     }
 
-    const skip = (Number(page) - 1) * Number(limit);
-    const total = await Transaction.countDocuments(filter);
+    const allowedSortFields = { date: 'date', amount: 'amount' };
+    const sortField = allowedSortFields[sortBy] || 'date';
+    const sortDir = sortOrder === 'asc' ? 1 : -1;
 
-    const transactions = await Transaction.find(filter)
-      .sort({ date: -1 })
-      .skip(skip)
-      .limit(Number(limit));
+    const limitNum = Math.min(100, Math.max(1, Number(limit) || 50));
+    const pageNum = Math.max(1, Number(page) || 1);
+    const skip = (pageNum - 1) * limitNum;
+
+    const [total, transactions, summaryAgg] = await Promise.all([
+      Transaction.countDocuments(filter),
+      Transaction.find(filter)
+        .sort({ [sortField]: sortDir, _id: -1 })
+        .skip(skip)
+        .limit(limitNum),
+      Transaction.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: '$type',
+            total: { $sum: '$amount' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+    ]);
+
+    const income = summaryAgg.find((s) => s._id === 'income')?.total || 0;
+    const expense = summaryAgg.find((s) => s._id === 'expense')?.total || 0;
 
     res.json({
       transactions,
       total,
-      page: Number(page),
-      pages: Math.ceil(total / Number(limit)),
+      page: pageNum,
+      pages: Math.ceil(total / limitNum),
+      summary: {
+        income: Math.round((income + Number.EPSILON) * 100) / 100,
+        expense: Math.round((expense + Number.EPSILON) * 100) / 100,
+        net: Math.round((income - expense + Number.EPSILON) * 100) / 100,
+      },
     });
   } catch (err) {
     res.status(500).json({ message: 'Failed to fetch transactions' });
@@ -67,6 +122,9 @@ const createTransaction = async (req, res) => {
 // @access  Private
 const updateTransaction = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid transaction ID' });
+    }
     const transaction = await Transaction.findOne({
       _id: req.params.id,
       user: req.user._id, // enforce ownership
@@ -99,6 +157,9 @@ const updateTransaction = async (req, res) => {
 // @access  Private
 const deleteTransaction = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid transaction ID' });
+    }
     const transaction = await Transaction.findOneAndDelete({
       _id: req.params.id,
       user: req.user._id, // enforce ownership

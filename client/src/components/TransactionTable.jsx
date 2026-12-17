@@ -44,9 +44,16 @@ export default function TransactionTable({
                   {tx.description || <span className="text-gray-300 italic">—</span>}
                 </td>
                 <td className="py-3.5">
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
-                    {tx.category}
-                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+                      {tx.category}
+                    </span>
+                    {tx.source === 'subscription' && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-600">
+                        Subscription
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="py-3.5">
                   <span

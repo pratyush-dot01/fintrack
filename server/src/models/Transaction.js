@@ -60,6 +60,19 @@ const transactionSchema = new mongoose.Schema(
       required: [true, 'Date is required'],
       default: Date.now,
     },
+    source: {
+      type: String,
+      enum: {
+        values: ['manual', 'subscription'],
+        message: 'Source must be manual or subscription',
+      },
+      default: 'manual',
+    },
+    subscriptionPayment: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'SubscriptionPayment',
+      default: null,
+    },
   },
   { timestamps: true }
 );
@@ -68,6 +81,7 @@ const transactionSchema = new mongoose.Schema(
 transactionSchema.index({ user: 1, date: -1 });
 transactionSchema.index({ user: 1, type: 1 });
 transactionSchema.index({ user: 1, category: 1 });
+transactionSchema.index({ user: 1, source: 1, date: -1 });
 
 module.exports = mongoose.model('Transaction', transactionSchema);
 module.exports.CATEGORIES = CATEGORIES;
